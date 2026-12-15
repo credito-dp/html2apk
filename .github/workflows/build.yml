@@ -1,0 +1,1038 @@
+# Compila o APK modelo (WebView) uma única vez e publica numa Release.
+# Este arquivo é autossuficiente: ele cria o projeto Kotlin inteiro e compila.
+name: APK modelo
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Criar projeto Kotlin
+        shell: bash
+        run: |
+          set -e
+          mkdir -p modelo && cd modelo
+          mkdir -p "$(dirname "settings.gradle.kts")"
+          cat > 'settings.gradle.kts' <<'EOF_GS'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "WebApkModelo"
+          include(":app")
+          EOF_GS
+          mkdir -p "$(dirname "build.gradle.kts")"
+          cat > 'build.gradle.kts' <<'EOF_GS'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_GS
+          mkdir -p "$(dirname "gradle.properties")"
+          cat > 'gradle.properties' <<'EOF_GS'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          EOF_GS
+          mkdir -p "$(dirname "app/build.gradle.kts")"
+          cat > 'app/build.gradle.kts' <<'EOF_GS'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              // namespace (pacote do código) é diferente do applicationId de propósito:
+              // o conversor troca só o applicationId (package do manifesto),
+              // e as classes continuam com.gstech.webapk.*
+              namespace = "com.gstech.webapk"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.gstech.zz00000000"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "ZZ.VERSION.NAME"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = true
+                      isShrinkResources = false
+                      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              lint {
+                  checkReleaseBuilds = false
+                  abortOnError = false
+              }
+
+              dependenciesInfo {
+                  includeInApk = false
+                  includeInBundle = false
+              }
+
+              packaging {
+                  resources {
+                      excludes += setOf("META-INF/*.kotlin_module", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
+                  }
+              }
+          }
+          EOF_GS
+          mkdir -p "$(dirname "app/proguard-rules.pro")"
+          cat > 'app/proguard-rules.pro' <<'EOF_GS'
+          # Ponte JavaScript: métodos chamados pelo HTML não podem ser renomeados/removidos
+          -keepclassmembers class com.gstech.webapk.MainActivity$Bridge {
+              @android.webkit.JavascriptInterface <methods>;
+          }
+          -keepattributes JavascriptInterface
+          -keep class com.gstech.webapk.** { *; }
+          EOF_GS
+          mkdir -p "$(dirname "app/src/main/AndroidManifest.xml")"
+          cat > 'app/src/main/AndroidManifest.xml' <<'EOF_GS'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <!-- Rede -->
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <!-- Câmera e microfone (getUserMedia / <input capture>) -->
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <!-- Localização (navigator.geolocation) -->
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <!-- Notificações, vibração, tela ligada -->
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <!-- Bluetooth -->
+              <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <!-- Mídia / armazenamento -->
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+              <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+              <uses-feature android:name="android.hardware.microphone" android:required="false" />
+              <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+              <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+              <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
+              <!-- Android 11+: permite achar os apps de câmera para conceder acesso ao arquivo da foto -->
+              <queries>
+                  <intent>
+                      <action android:name="android.media.action.IMAGE_CAPTURE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.media.action.VIDEO_CAPTURE" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:label="ZZ_APP_LABEL_ZZ"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:allowBackup="true"
+                  android:hardwareAccelerated="true"
+                  android:largeHeap="true"
+                  android:usesCleartextTraffic="true"
+                  android:requestLegacyExternalStorage="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:screenOrientation="unspecified"
+                      android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <!-- Provedor mínimo para a foto/vídeo da câmera (substitui o FileProvider do AndroidX) -->
+                  <provider
+                      android:name=".CamProvider"
+                      android:authorities="${applicationId}.camfiles"
+                      android:exported="false"
+                      android:grantUriPermissions="true" />
+              </application>
+          </manifest>
+          EOF_GS
+          mkdir -p "$(dirname "app/src/main/java/com/gstech/webapk/MainActivity.kt")"
+          cat > 'app/src/main/java/com/gstech/webapk/MainActivity.kt' <<'EOF_GS'
+          package com.gstech.webapk
+
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.app.DownloadManager
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.content.ActivityNotFoundException
+          import android.content.ClipData
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.media.MediaScannerConnection
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+          import android.provider.MediaStore
+          import android.util.Base64
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.WindowManager
+          import android.webkit.CookieManager
+          import android.webkit.GeolocationPermissions
+          import android.webkit.JavascriptInterface
+          import android.webkit.MimeTypeMap
+          import android.webkit.PermissionRequest
+          import android.webkit.URLUtil
+          import android.webkit.ValueCallback
+          import android.webkit.WebChromeClient
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.FrameLayout
+          import android.widget.Toast
+          import java.io.ByteArrayInputStream
+          import java.io.File
+          import java.io.IOException
+
+          class MainActivity : Activity() {
+
+              companion object {
+                  /** Origem https "virtual": os arquivos vêm de assets/www (contexto seguro, IndexedDB persistente). */
+                  const val HOST = "appassets.androidplatform.net"
+                  const val START_URL = "https://$HOST/index.html"
+                  const val REQ_FILE = 4001
+                  const val CHANNEL_ID = "webapk_avisos"
+
+                  /** Captura downloads de blob:/data: (inclusive a.click() em elemento fora do DOM). */
+                  const val DOWNLOAD_HOOK = """
+          (function(){
+            if (window.__gsDl) return; window.__gsDl = 1;
+            function nome(a){ var n = a.getAttribute('download'); return n && n.trim() ? n.trim() : 'arquivo'; }
+            function salvar(href, name){
+              if (href.indexOf('data:') === 0) {
+                var i = href.indexOf(','), meta = href.substring(5, i), dados = href.substring(i + 1);
+                var mime = meta.split(';')[0] || 'application/octet-stream';
+                if (meta.indexOf(';base64') < 0) dados = btoa(unescape(encodeURIComponent(decodeURIComponent(dados))));
+                Android.saveFile(dados, mime, name); return;
+              }
+              var xhr = new XMLHttpRequest();
+              xhr.open('GET', href, true); xhr.responseType = 'blob';
+              xhr.onload = function(){
+                var b = xhr.response, fr = new FileReader();
+                fr.onload = function(){ var s = fr.result; Android.saveFile(s.substring(s.indexOf(',') + 1), b.type || 'application/octet-stream', name); };
+                fr.readAsDataURL(b);
+              };
+              xhr.onerror = function(){ Android.toast('Falha ao salvar o arquivo'); };
+              xhr.send();
+            }
+            function tratar(a){
+              var h = a && a.href ? String(a.href) : '';
+              if (h.indexOf('blob:') === 0 || h.indexOf('data:') === 0) { salvar(h, nome(a)); return true; }
+              return false;
+            }
+            var clickOriginal = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function(){ if (tratar(this)) return; return clickOriginal.apply(this, arguments); };
+            document.addEventListener('click', function(e){
+              var a = e.target && e.target.closest ? e.target.closest('a') : null;
+              if (a && tratar(a)) { e.preventDefault(); e.stopPropagation(); }
+            }, true);
+          })();
+          """
+              }
+
+              private lateinit var root: FrameLayout
+              private lateinit var web: WebView
+              private val chrome = Chrome()
+              private val mainHandler = Handler(Looper.getMainLooper())
+
+              private var fileCallback: ValueCallback<Array<Uri>>? = null
+              private var photoFile: File? = null
+              private var videoFile: File? = null
+
+              private var customView: View? = null
+              private var customCallback: WebChromeClient.CustomViewCallback? = null
+
+              private val permCallbacks = HashMap<Int, (Boolean) -> Unit>()
+              private var nextReq = 100
+
+              // ------------------------------------------------------------------ ciclo de vida
+
+              @SuppressLint("SetJavaScriptEnabled")
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.statusBarColor = Color.BLACK
+                  root = FrameLayout(this)
+                  root.setBackgroundColor(Color.BLACK)
+                  web = WebView(this)
+                  root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  setContentView(root)
+
+                  val s = web.settings
+                  s.javaScriptEnabled = true
+                  s.domStorageEnabled = true
+                  @Suppress("DEPRECATION")
+                  s.databaseEnabled = true
+                  s.mediaPlaybackRequiresUserGesture = false
+                  s.setGeolocationEnabled(true)
+                  s.allowFileAccess = false
+                  s.allowContentAccess = true
+                  s.javaScriptCanOpenWindowsAutomatically = true
+                  s.setSupportMultipleWindows(false)
+                  s.loadWithOverviewMode = true
+                  s.useWideViewPort = true
+                  s.builtInZoomControls = true
+                  s.displayZoomControls = false
+                  s.textZoom = 100
+                  s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                  s.cacheMode = WebSettings.LOAD_DEFAULT
+
+                  CookieManager.getInstance().setAcceptCookie(true)
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+
+                  web.addJavascriptInterface(Bridge(), "Android")
+                  web.webViewClient = Client()
+                  web.webChromeClient = chrome
+                  web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                      onDownload(url, userAgent, contentDisposition, mimeType)
+                  }
+
+                  val restored = if (savedInstanceState != null) web.restoreState(savedInstanceState) else null
+                  if (restored == null) web.loadUrl(START_URL)
+              }
+
+              override fun onSaveInstanceState(outState: Bundle) {
+                  super.onSaveInstanceState(outState)
+                  web.saveState(outState)
+              }
+
+              override fun onResume() { super.onResume(); web.onResume() }
+              override fun onPause() { web.onPause(); super.onPause() }
+
+              override fun onDestroy() {
+                  web.stopLoading()
+                  web.destroy()
+                  super.onDestroy()
+              }
+
+              @Deprecated("Deprecated in Java")
+              @Suppress("DEPRECATION")
+              override fun onBackPressed() {
+                  when {
+                      customView != null -> chrome.onHideCustomView()
+                      web.canGoBack() -> web.goBack()
+                      else -> super.onBackPressed()
+                  }
+              }
+
+              // ------------------------------------------------------------------ permissões em tempo de execução
+
+              private fun needsRuntime(p: String): Boolean {
+                  val sdk = Build.VERSION.SDK_INT
+                  return when (p) {
+                      Manifest.permission.POST_NOTIFICATIONS,
+                      Manifest.permission.READ_MEDIA_IMAGES,
+                      Manifest.permission.READ_MEDIA_VIDEO -> sdk >= 33
+                      Manifest.permission.BLUETOOTH_SCAN,
+                      Manifest.permission.BLUETOOTH_CONNECT -> sdk >= 31
+                      Manifest.permission.READ_EXTERNAL_STORAGE -> sdk <= 32
+                      Manifest.permission.WRITE_EXTERNAL_STORAGE -> sdk <= 28
+                      else -> true
+                  }
+              }
+
+              private fun has(p: String): Boolean =
+                  !needsRuntime(p) || checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+              /** Pede as permissões que faltam e chama cb(true) se todas foram concedidas. Sempre no thread principal. */
+              private fun ensurePermissions(perms: List<String>, cb: (Boolean) -> Unit) {
+                  val missing = perms.filter { !has(it) }
+                  if (missing.isEmpty()) { cb(true); return }
+                  val code = nextReq
+                  nextReq = if (nextReq >= 30000) 100 else nextReq + 1
+                  permCallbacks[code] = cb
+                  requestPermissions(missing.toTypedArray(), code)
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  val cb = permCallbacks.remove(requestCode) ?: return
+                  cb(grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED })
+              }
+
+              // ------------------------------------------------------------------ WebViewClient
+
+              private inner class Client : WebViewClient() {
+
+                  override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                      val uri = request?.url ?: return null
+                      if (uri.host != HOST) return null
+                      var path = uri.path ?: "/"
+                      if (path.isEmpty() || path == "/") path = "/index.html"
+                      if (path.endsWith("/")) path += "index.html"
+                      val asset = "www$path"
+                      return try {
+                          val input = assets.open(asset)
+                          val mime = mimeOf(asset)
+                          val text = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("xml")
+                          val resp = WebResourceResponse(mime, if (text) "utf-8" else null, input)
+                          resp.responseHeaders = mapOf("Cache-Control" to "no-cache", "Access-Control-Allow-Origin" to "*")
+                          resp
+                      } catch (e: IOException) {
+                          WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf(), ByteArrayInputStream("404".toByteArray()))
+                      }
+                  }
+
+                  override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                      val uri = request?.url ?: return false
+                      return handleUrl(uri)
+                  }
+
+                  override fun onPageFinished(view: WebView?, url: String?) {
+                      super.onPageFinished(view, url)
+                      web.evaluateJavascript(DOWNLOAD_HOOK, null)
+                  }
+
+                  override fun onPageCommitVisible(view: WebView?, url: String?) {
+                      super.onPageCommitVisible(view, url)
+                      web.evaluateJavascript(DOWNLOAD_HOOK, null)
+                  }
+              }
+
+              private fun mimeOf(path: String): String {
+                  val ext = path.substringAfterLast('.', "").lowercase()
+                  return when (ext) {
+                      "html", "htm" -> "text/html"
+                      "js", "mjs" -> "text/javascript"
+                      "css" -> "text/css"
+                      "json" -> "application/json"
+                      "svg" -> "image/svg+xml"
+                      "wasm" -> "application/wasm"
+                      "png" -> "image/png"
+                      "jpg", "jpeg" -> "image/jpeg"
+                      "webp" -> "image/webp"
+                      "gif" -> "image/gif"
+                      "ico" -> "image/x-icon"
+                      "woff" -> "font/woff"
+                      "woff2" -> "font/woff2"
+                      "ttf" -> "font/ttf"
+                      "mp3" -> "audio/mpeg"
+                      "mp4" -> "video/mp4"
+                      "txt" -> "text/plain"
+                      else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+                  }
+              }
+
+              /** true = tratado fora da WebView. */
+              private fun handleUrl(uri: Uri): Boolean {
+                  val scheme = (uri.scheme ?: "").lowercase()
+                  val url = uri.toString()
+                  if (scheme == "http" || scheme == "https") {
+                      val host = (uri.host ?: "").lowercase()
+                      if (host == HOST) return false
+                      // WhatsApp, lojas, mapas e qualquer site externo abrem no app/navegador nativo
+                      openExternal(url)
+                      return true
+                  }
+                  if (scheme == "intent") {
+                      try {
+                          val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                          intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                          intent.component = null
+                          intent.selector = null
+                          try {
+                              startActivity(intent)
+                          } catch (e: ActivityNotFoundException) {
+                              val fallback = intent.getStringExtra("browser_fallback_url")
+                              when {
+                                  fallback != null -> openExternal(fallback)
+                                  intent.`package` != null -> openExternal("market://details?id=" + intent.`package`)
+                                  else -> toast("Nenhum app para abrir este link")
+                              }
+                          }
+                      } catch (e: Exception) {
+                          toast("Link inválido")
+                      }
+                      return true
+                  }
+                  if (scheme == "about" || scheme == "javascript" || scheme == "blob" || scheme == "data") return false
+                  // tel:, mailto:, sms:, whatsapp:, geo:, market:, etc.
+                  openExternal(url)
+                  return true
+              }
+
+              private fun openExternal(url: String) {
+                  try {
+                      val uri = Uri.parse(url)
+                      val action = if ((uri.scheme ?: "").equals("mailto", true)) Intent.ACTION_SENDTO else Intent.ACTION_VIEW
+                      startActivity(Intent(action, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  } catch (e: ActivityNotFoundException) {
+                      toast("Nenhum app para abrir este link")
+                  } catch (e: Exception) {
+                      toast("Não foi possível abrir o link")
+                  }
+              }
+
+              // ------------------------------------------------------------------ WebChromeClient
+
+              private inner class Chrome : WebChromeClient() {
+
+                  override fun onPermissionRequest(request: PermissionRequest?) {
+                      val req = request ?: return
+                      runOnUiThread {
+                          val res = req.resources
+                          val perms = ArrayList<String>()
+                          if (res.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) perms.add(Manifest.permission.CAMERA)
+                          if (res.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) perms.add(Manifest.permission.RECORD_AUDIO)
+                          ensurePermissions(perms) { _ ->
+                              val allowed = res.filter {
+                                  when (it) {
+                                      PermissionRequest.RESOURCE_VIDEO_CAPTURE -> has(Manifest.permission.CAMERA)
+                                      PermissionRequest.RESOURCE_AUDIO_CAPTURE -> has(Manifest.permission.RECORD_AUDIO)
+                                      PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> true
+                                      else -> false
+                                  }
+                              }
+                              if (allowed.isNotEmpty()) req.grant(allowed.toTypedArray()) else req.deny()
+                          }
+                      }
+                  }
+
+                  override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
+                      val cb = callback ?: return
+                      runOnUiThread {
+                          ensurePermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) { _ ->
+                              val ok = has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)
+                              cb.invoke(origin, ok, false)
+                          }
+                      }
+                  }
+
+                  override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                      if (view == null) return
+                      if (customView != null) { callback?.onCustomViewHidden(); return }
+                      customView = view
+                      customCallback = callback
+                      root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                      web.visibility = View.GONE
+                      @Suppress("DEPRECATION")
+                      window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+                              or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                              or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                              or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                  }
+
+                  override fun onHideCustomView() {
+                      val v = customView ?: return
+                      root.removeView(v)
+                      customView = null
+                      web.visibility = View.VISIBLE
+                      @Suppress("DEPRECATION")
+                      window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                      customCallback?.onCustomViewHidden()
+                      customCallback = null
+                  }
+
+                  override fun onShowFileChooser(
+                      webView: WebView?,
+                      filePathCallback: ValueCallback<Array<Uri>>?,
+                      fileChooserParams: FileChooserParams?
+                  ): Boolean {
+                      fileCallback?.onReceiveValue(null)
+                      fileCallback = filePathCallback
+                      val params = fileChooserParams
+                      val accept = (params?.acceptTypes ?: arrayOf())
+                          .flatMap { it.split(",") }
+                          .map { it.trim().lowercase() }
+                          .filter { it.isNotEmpty() }
+                      val mimes = accept.map {
+                          if (it.startsWith(".")) MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.substring(1)) ?: "*/*" else it
+                      }.distinct()
+                      val anyType = mimes.isEmpty() || mimes.contains("*/*")
+                      val wantsImage = anyType || mimes.any { it.startsWith("image/") }
+                      val wantsVideo = mimes.any { it.startsWith("video/") }
+                      val multiple = params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                      val capture = params?.isCaptureEnabled == true
+
+                      val launch = { cameraOk: Boolean ->
+                          val content = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                          when {
+                              anyType -> content.type = "*/*"
+                              mimes.size == 1 -> content.type = mimes[0]
+                              else -> { content.type = "*/*"; content.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray()) }
+                          }
+                          if (multiple) content.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+
+                          photoFile = null
+                          videoFile = null
+                          val cams = ArrayList<Intent>()
+                          if (cameraOk && wantsImage) captureIntent(MediaStore.ACTION_IMAGE_CAPTURE, ".jpg")?.let { cams.add(it) }
+                          if (cameraOk && wantsVideo) captureIntent(MediaStore.ACTION_VIDEO_CAPTURE, ".mp4")?.let { cams.add(it) }
+
+                          val toLaunch = if (capture && cams.isNotEmpty()) {
+                              cams[0]
+                          } else {
+                              Intent.createChooser(content, "Selecionar arquivo").apply {
+                                  if (cams.isNotEmpty()) putExtra(Intent.EXTRA_INITIAL_INTENTS, cams.toTypedArray())
+                              }
+                          }
+                          try {
+                              @Suppress("DEPRECATION")
+                              startActivityForResult(toLaunch, REQ_FILE)
+                          } catch (e: Exception) {
+                              fileCallback?.onReceiveValue(null)
+                              fileCallback = null
+                              toast("Não foi possível abrir o seletor de arquivos")
+                          }
+                      }
+
+                      val hasCamera = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                      if ((wantsImage || wantsVideo) && hasCamera) {
+                          ensurePermissions(listOf(Manifest.permission.CAMERA)) { ok -> launch(ok) }
+                      } else {
+                          launch(false)
+                      }
+                      return true
+                  }
+              }
+
+              private fun captureIntent(action: String, ext: String): Intent? {
+                  return try {
+                      val dir = File(cacheDir, "camera")
+                      dir.mkdirs()
+                      val f = File(dir, "cap_" + System.currentTimeMillis() + ext)
+                      val uri = Uri.parse("content://$packageName.camfiles/${f.name}")
+                      val i = Intent(action)
+                      i.putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                      i.clipData = ClipData.newRawUri("", uri)
+                      @Suppress("DEPRECATION")
+                      for (ri in packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY)) {
+                          grantUriPermission(ri.activityInfo.packageName, uri,
+                              Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                      }
+                      if (action == MediaStore.ACTION_IMAGE_CAPTURE) photoFile = f else videoFile = f
+                      i
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode != REQ_FILE) return
+                  val cb = fileCallback ?: return
+                  fileCallback = null
+                  var result: Array<Uri>? = null
+                  if (resultCode == RESULT_OK) {
+                      val list = ArrayList<Uri>()
+                      val clip = data?.clipData
+                      if (clip != null) {
+                          for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { u ->
+                              if (u.authority != "$packageName.camfiles") list.add(u)
+                          }
+                      }
+                      if (list.isEmpty()) data?.data?.let { u -> if (u.authority != "$packageName.camfiles") list.add(u) }
+                      if (list.isEmpty()) {
+                          val pf = photoFile
+                          val vf = videoFile
+                          when {
+                              pf != null && pf.exists() && pf.length() > 0 -> list.add(Uri.parse("content://$packageName.camfiles/${pf.name}"))
+                              vf != null && vf.exists() && vf.length() > 0 -> list.add(Uri.parse("content://$packageName.camfiles/${vf.name}"))
+                          }
+                      }
+                      if (list.isNotEmpty()) result = list.toTypedArray()
+                  }
+                  cb.onReceiveValue(result)
+              }
+
+              // ------------------------------------------------------------------ downloads
+
+              private fun onDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+                  val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                  when {
+                      url.startsWith("blob:") || url.startsWith("data:") -> {
+                          // caso o gancho JS não tenha pego: tenta ler o blob/data na página
+                          val js = "(function(){var a=document.createElement('a');a.href=" + jsString(url) +
+                                  ";a.setAttribute('download'," + jsString(name) + ");a.click();})();"
+                          web.evaluateJavascript(DOWNLOAD_HOOK, null)
+                          web.evaluateJavascript(js, null)
+                      }
+                      else -> {
+                          val go = {
+                              try {
+                                  val req = DownloadManager.Request(Uri.parse(url))
+                                  if (mimeType != null) req.setMimeType(mimeType)
+                                  if (userAgent != null) req.addRequestHeader("User-Agent", userAgent)
+                                  CookieManager.getInstance().getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
+                                  req.setTitle(name)
+                                  req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                  req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                                  (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+                                  toast("Baixando: $name")
+                              } catch (e: Exception) {
+                                  openExternal(url)
+                              }
+                          }
+                          if (Build.VERSION.SDK_INT <= 28) {
+                              ensurePermissions(listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok ->
+                                  if (ok) go() else toast("Permissão de armazenamento negada")
+                              }
+                          } else go()
+                      }
+                  }
+              }
+
+              private fun jsString(s: String): String {
+                  val sb = StringBuilder("\"")
+                  for (c in s) {
+                      when (c) {
+                          '"' -> sb.append("\\\"")
+                          '\\' -> sb.append("\\\\")
+                          '\n' -> sb.append("\\n")
+                          '\r' -> sb.append("\\r")
+                          else -> if (c.code < 0x20 || c == '\u2028' || c == '\u2029') sb.append(String.format("\\u%04x", c.code)) else sb.append(c)
+                      }
+                  }
+                  return sb.append('"').toString()
+              }
+
+              private fun cleanName(name: String?, mime: String?): String {
+                  var n = (name ?: "").replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim()
+                  if (n.isEmpty()) n = "arquivo"
+                  if (!n.contains('.')) {
+                      val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime ?: "")
+                      if (ext != null) n = "$n.$ext"
+                  }
+                  return n
+              }
+
+              /** Grava bytes em Downloads (MediaStore no Android 10+, pasta pública no 7–9). Roda fora do thread principal. */
+              private fun saveBytes(bytes: ByteArray, mime: String, fileName: String) {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          val values = ContentValues().apply {
+                              put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                              put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                              put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                          }
+                          val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                              ?: throw IOException("MediaStore recusou o arquivo")
+                          contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IOException("sem stream")
+                      } else {
+                          @Suppress("DEPRECATION")
+                          val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                          dir.mkdirs()
+                          var f = File(dir, fileName)
+                          var k = 1
+                          val base = fileName.substringBeforeLast('.', fileName)
+                          val ext = if (fileName.contains('.')) "." + fileName.substringAfterLast('.') else ""
+                          while (f.exists()) { f = File(dir, "$base ($k)$ext"); k++ }
+                          f.writeBytes(bytes)
+                          MediaScannerConnection.scanFile(this, arrayOf(f.absolutePath), arrayOf(mime), null)
+                      }
+                      toast("Salvo em Downloads: $fileName")
+                  } catch (e: Exception) {
+                      toast("Erro ao salvar: " + (e.message ?: "desconhecido"))
+                  }
+              }
+
+              // ------------------------------------------------------------------ notificações
+
+              private fun showNotification(title: String, text: String) {
+                  if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+                      ensurePermissions(listOf(Manifest.permission.POST_NOTIFICATIONS)) { ok ->
+                          if (ok) postNotification(title, text) else toast("Notificações bloqueadas para este app")
+                      }
+                      return
+                  }
+                  postNotification(title, text)
+              }
+
+              private fun postNotification(title: String, text: String) {
+                  val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                  val builder: Notification.Builder = if (Build.VERSION.SDK_INT >= 26) {
+                      nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Avisos", NotificationManager.IMPORTANCE_DEFAULT))
+                      Notification.Builder(this, CHANNEL_ID)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      Notification.Builder(this)
+                  }
+                  val open = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                  val pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                  builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                      .setContentTitle(title)
+                      .setContentText(text)
+                      .setStyle(Notification.BigTextStyle().bigText(text))
+                      .setAutoCancel(true)
+                      .setContentIntent(pi)
+                  nm.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), builder.build())
+              }
+
+              private fun toast(msg: String) {
+                  mainHandler.post { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+              }
+
+              // ------------------------------------------------------------------ ponte JavaScript "Android"
+
+              inner class Bridge {
+
+                  @JavascriptInterface
+                  fun notify(title: String?, text: String?) {
+                      mainHandler.post { showNotification(title ?: "", text ?: "") }
+                  }
+
+                  @JavascriptInterface
+                  fun vibrate(ms: Long) {
+                      val dur = ms.coerceIn(1L, 10000L)
+                      @Suppress("DEPRECATION")
+                      val v = getSystemService(VIBRATOR_SERVICE) as Vibrator
+                      if (Build.VERSION.SDK_INT >= 26) {
+                          v.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE))
+                      } else {
+                          @Suppress("DEPRECATION")
+                          v.vibrate(dur)
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun toast(text: String?) {
+                      this@MainActivity.toast(text ?: "")
+                  }
+
+                  @JavascriptInterface
+                  fun share(text: String?) {
+                      mainHandler.post {
+                          try {
+                              val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text ?: "")
+                              startActivity(Intent.createChooser(send, "Compartilhar"))
+                          } catch (e: Exception) {
+                              this@MainActivity.toast("Não foi possível compartilhar")
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun keepScreenOn(on: Boolean) {
+                      mainHandler.post {
+                          if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                          else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                      }
+                  }
+
+                  /** Usado pelo gancho de downloads blob:/data: — também pode ser chamado pelo seu HTML. */
+                  @JavascriptInterface
+                  fun saveFile(base64: String?, mime: String?, name: String?) {
+                      val m = if (mime.isNullOrBlank()) "application/octet-stream" else mime
+                      val fileName = cleanName(name, m)
+                      val bytes = try { Base64.decode(base64 ?: "", Base64.DEFAULT) } catch (e: Exception) { null }
+                      if (bytes == null) { this@MainActivity.toast("Arquivo inválido"); return }
+                      if (Build.VERSION.SDK_INT <= 28) {
+                          mainHandler.post {
+                              ensurePermissions(listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok ->
+                                  if (ok) Thread { saveBytes(bytes, m, fileName) }.start()
+                                  else this@MainActivity.toast("Permissão de armazenamento negada")
+                              }
+                          }
+                      } else {
+                          saveBytes(bytes, m, fileName)
+                      }
+                  }
+              }
+          }
+          EOF_GS
+          mkdir -p "$(dirname "app/src/main/java/com/gstech/webapk/CamProvider.kt")"
+          cat > 'app/src/main/java/com/gstech/webapk/CamProvider.kt' <<'EOF_GS'
+          package com.gstech.webapk
+
+          import android.content.ContentProvider
+          import android.content.ContentValues
+          import android.database.Cursor
+          import android.database.MatrixCursor
+          import android.net.Uri
+          import android.os.ParcelFileDescriptor
+          import android.provider.OpenableColumns
+          import java.io.File
+          import java.io.FileNotFoundException
+
+          /**
+           * Provedor mínimo que expõe arquivos de cacheDir/camera para o app de câmera
+           * gravar a foto/vídeo (EXTRA_OUTPUT) e para a WebView ler o resultado.
+           * URI: content://<package>.camfiles/<nome-do-arquivo>
+           */
+          class CamProvider : ContentProvider() {
+
+              override fun onCreate(): Boolean = true
+
+              private fun fileFor(uri: Uri): File {
+                  val name = uri.lastPathSegment ?: throw FileNotFoundException("sem nome")
+                  if (name.contains('/') || name.contains("..")) throw FileNotFoundException("nome inválido")
+                  val dir = File(context!!.cacheDir, "camera")
+                  dir.mkdirs()
+                  return File(dir, name)
+              }
+
+              override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                  val file = fileFor(uri)
+                  return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+              }
+
+              override fun getType(uri: Uri): String {
+                  val n = (uri.lastPathSegment ?: "").lowercase()
+                  return when {
+                      n.endsWith(".jpg") || n.endsWith(".jpeg") -> "image/jpeg"
+                      n.endsWith(".mp4") -> "video/mp4"
+                      else -> "application/octet-stream"
+                  }
+              }
+
+              override fun query(
+                  uri: Uri, projection: Array<out String>?, selection: String?,
+                  selectionArgs: Array<out String>?, sortOrder: String?
+              ): Cursor {
+                  val file = fileFor(uri)
+                  val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                  val names = ArrayList<String>()
+                  val values = ArrayList<Any?>()
+                  for (c in cols) {
+                      when (c) {
+                          OpenableColumns.DISPLAY_NAME -> { names.add(c); values.add(file.name) }
+                          OpenableColumns.SIZE -> { names.add(c); values.add(file.length()) }
+                      }
+                  }
+                  val cursor = MatrixCursor(names.toTypedArray(), 1)
+                  cursor.addRow(values.toTypedArray())
+                  return cursor
+              }
+
+              override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+              override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+              override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+          }
+          EOF_GS
+          mkdir -p "$(dirname "app/src/main/assets/www/index.html")"
+          cat > 'app/src/main/assets/www/index.html' <<'EOF_GS'
+          <!DOCTYPE html>
+          <html lang="pt-BR">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Modelo</title>
+          <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f17;color:#e6edf6;font-family:system-ui,sans-serif;text-align:center}</style>
+          </head>
+          <body>
+          <div><h1>APK modelo</h1><p>Este conteúdo é substituído pelo conversor HTML → APK.</p></div>
+          </body>
+          </html>
+          EOF_GS
+          python3 - <<'EOF_GS'
+          import os, struct, zlib
+          def png(path, size, rnd):
+              def chunk(t, d):
+                  return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+              rows = bytearray()
+              c = size / 2.0
+              for y in range(size):
+                  rows.append(0)
+                  for x in range(size):
+                      inside = (not rnd) or ((x + .5 - c) ** 2 + (y + .5 - c) ** 2 <= c * c)
+                      rows += bytes([37, 99, 235, 255]) if inside else bytes([0, 0, 0, 0])
+              data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(rows), 9)) + chunk(b'IEND', b'')
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              open(path, 'wb').write(data)
+          for d, s in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
+              png('app/src/main/res/mipmap-%s/ic_launcher.png' % d, s, False)
+              png('app/src/main/res/mipmap-%s/ic_launcher_round.png' % d, s, True)
+          print('icones gerados')
+          EOF_GS
+          find . -type f | sort
+
+      - name: Compilar (release, sem assinatura)
+        working-directory: modelo
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: Conferir manifesto
+        shell: bash
+        run: |
+          cp modelo/app/build/outputs/apk/release/app-release-unsigned.apk modelo-webview.apk
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          "$AAPT2" dump badging modelo-webview.apk | head -n 5 || true
+          "$AAPT2" dump xmltree --file AndroidManifest.xml modelo-webview.apk | grep -E "package|versionName|label|screenOrientation|authorities" || true
+          unzip -l modelo-webview.apk
+
+      - name: Guardar como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: modelo-webview
+          path: modelo-webview.apk
+
+      - name: Publicar na Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: modelo-v${{ github.run_number }}
+          name: APK modelo v${{ github.run_number }}
+          body: APK modelo (WebView) para o conversor HTML → APK. Baixe o modelo-webview.apk.
+          files: modelo-webview.apk
